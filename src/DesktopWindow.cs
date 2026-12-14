@@ -13,6 +13,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Forms = System.Windows.Forms;
@@ -149,60 +150,67 @@ internal sealed partial class MusicPanel
         ApplyTheme();
         Background = canvas;
         compactLayout = settings.Compact;
-        foreach (var element in new FrameworkElement[] { track, artist, cover, source, time, progress, pointerSurface, feedback }) Detach(element);
-        var layout = new StackPanel { Margin = new Thickness(compactLayout ? 13 : 20) };
-        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, compactLayout ? 8 : 13) };
-        var options = ButtonFor(T("Settings", "Настройки"), (_, _) => ShowPreferences(), false);
+        foreach (var element in new FrameworkElement[] { track, artist, cover, time, progress, pointerSurface, feedback }) Detach(element);
+        var layout = new StackPanel { Margin = new Thickness(compactLayout ? 12 : 22, compactLayout ? 8 : 12, compactLayout ? 12 : 22, compactLayout ? 12 : 20) };
+        var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, compactLayout ? 7 : 12) };
+        var options = TransportButton(T("Settings", "Настройки"), false, (_, _) => ShowPreferences());
+        options.Width = options.Height = 30;
+        var settingsIcon = Symbol(MediaGlyphs.Settings, 13);
+        settingsIcon.Fill = null;
+        settingsIcon.Stroke = ink;
+        settingsIcon.StrokeThickness = 1.15;
+        options.Content = settingsIcon;
         DockPanel.SetDock(options, Dock.Right);
         header.Children.Add(options);
         header.Children.Add(new TextBlock
         {
-            Text = "GALDREN STUDIO", Foreground = accent, FontWeight = FontWeights.SemiBold,
+            Text = "GALDREN STUDIO", Foreground = subtle, FontWeight = FontWeights.SemiBold,
             FontSize = 11, VerticalAlignment = VerticalAlignment.Center
         });
         layout.Children.Add(header);
 
-        var card = new StackPanel { Margin = new Thickness(compactLayout ? 9 : 13) };
+        var card = new StackPanel { Margin = new Thickness(compactLayout ? 12 : 16) };
         var meta = new DockPanel { LastChildFill = true };
-        double artSize = compactLayout ? 39 : 67;
-        var art = new Grid { Width = artSize, Height = artSize, Margin = new Thickness(0, 0, 12, 0), Background = canvas };
-        art.Clip = new RectangleGeometry(new Rect(0, 0, artSize, artSize), 6, 6);
-        art.Children.Add(new TextBlock
-        {
-            Text = "♪", Foreground = accent, FontSize = compactLayout ? 20 : 29,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-        });
+        double artSize = compactLayout ? 50 : 76;
+        var art = new Grid { Width = artSize, Height = artSize, Margin = new Thickness(0, 0, 15, 0), Background = canvas };
+        art.Clip = new RectangleGeometry(new Rect(0, 0, artSize, artSize), 10, 10);
+        var fallback = new Image { Source = Icon, Width = artSize * .55, Height = artSize * .55 };
+        art.Children.Add(fallback);
         art.Children.Add(cover);
         DockPanel.SetDock(art, Dock.Left);
         meta.Children.Add(art);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        track.FontSize = compactLayout ? 17 : 22;
+        track.FontSize = compactLayout ? 17 : 24;
         track.Foreground = ink;
-        artist.Foreground = source.Foreground = time.Foreground = subtle;
-        source.Visibility = compactLayout ? Visibility.Collapsed : Visibility.Visible;
+        artist.Foreground = time.Foreground = subtle;
+        artist.Margin = new Thickness(0, 4, 0, 0);
         text.Children.Add(track);
         text.Children.Add(artist);
-        text.Children.Add(source);
         meta.Children.Add(text);
         card.Children.Add(meta);
 
-        var timelineRow = new DockPanel { Margin = new Thickness(0, compactLayout ? 5 : 10, 0, 0) };
-        time.Margin = new Thickness(8, 0, 0, 0);
-        DockPanel.SetDock(time, Dock.Right);
-        timelineRow.Children.Add(time);
+        var timelineRow = new StackPanel { Margin = new Thickness(0, compactLayout ? 6 : 14, 0, 0) };
+        time.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(progress, T("Playback position", "Позиция воспроизведения"));
-        var seekArea = new Grid();
+        progress.Template = TimelineTemplate();
+        var seekArea = new Grid { Height = 22 };
         seekArea.Children.Add(progress);
         seekArea.Children.Add(pointerSurface);
         timelineRow.Children.Add(seekArea);
+        timelineRow.Children.Add(time);
         card.Children.Add(timelineRow);
-        var row = new UniformGrid { Rows = 1, Margin = new Thickness(0, compactLayout ? 4 : 7, 0, 0) };
-        previous = ButtonFor(T("Previous", "Назад"), async (_, _) => await SendCommand(commands[2]), false);
-        toggle = ButtonFor(T("Play", "Играть"), async (_, _) => await SendCommand(commands[1]), true);
-        next = ButtonFor(T("Next", "Вперёд"), async (_, _) => await SendCommand(commands[3]), false);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, compactLayout ? 0 : 4, 0, 0) };
+        previous = TransportButton(T("Previous track", "Предыдущий трек"), false, async (_, _) => await SendCommand(commands[2]));
+        toggle = TransportButton(T("Play", "Воспроизвести"), true, async (_, _) => await SendCommand(commands[1]));
+        next = TransportButton(T("Next track", "Следующий трек"), false, async (_, _) => await SendCommand(commands[3]));
+        playSymbol = Symbol(MediaGlyphs.Play, 17, SystemParameters.HighContrast ? SystemColors.HighlightTextBrush : canvas);
+        previous.Content = Symbol(MediaGlyphs.Previous, 14);
+        toggle.Content = playSymbol;
+        next.Content = Symbol(MediaGlyphs.Next, 14);
         foreach (var button in new[] { previous, toggle, next })
         {
-            button.Margin = new Thickness(3, 0, 3, 0);
+            button.Margin = new Thickness(5, 0, 5, 0);
             row.Children.Add(button);
         }
         card.Children.Add(row);
@@ -210,7 +218,7 @@ internal sealed partial class MusicPanel
         feedback.Margin = new Thickness(0, 8, 0, 0);
         card.Children.Add(feedback);
         layout.Children.Add(new Border { Background = surface, BorderBrush = border, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10), Child = card });
+            CornerRadius = new CornerRadius(16), Child = card });
         Content = layout;
         if (active is null) ResetTrack();
         RefreshPlayback();
@@ -218,6 +226,79 @@ internal sealed partial class MusicPanel
         trayMenu.Items.Add(T("Open Mini Player", "Открыть Mini Player"), null, (_, _) => Dispatcher.BeginInvoke(Open));
         trayMenu.Items.Add(T("Play or pause", "Воспроизведение или пауза"), null, async (_, _) => await SendCommand(commands[1]));
         trayMenu.Items.Add(T("Exit", "Выход"), null, (_, _) => Dispatcher.BeginInvoke(() => { exit = true; Close(); }));
+    }
+
+    private System.Windows.Shapes.Path Symbol(Geometry geometry, double size, Brush? fill = null) =>
+        new() { Data = geometry, Width = size, Height = size, Stretch = Stretch.Uniform, Fill = fill ?? ink };
+
+    private Button TransportButton(string label, bool primary, RoutedEventHandler action)
+    {
+        double size = primary ? 42 : 34;
+        var template = new ControlTemplate(typeof(Button));
+        var face = new FrameworkElementFactory(typeof(Border), "Face");
+        face.SetValue(Border.CornerRadiusProperty, new CornerRadius(22));
+        face.SetValue(Border.BorderBrushProperty, border);
+        face.SetValue(Border.BackgroundProperty, primary ? (SystemParameters.HighContrast ? SystemColors.HighlightBrush : accent) : canvas);
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        face.AppendChild(content);
+        template.VisualTree = face;
+        var hover = new Trigger { Property = IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(1), "Face"));
+        var focus = new Trigger { Property = IsKeyboardFocusedProperty, Value = true };
+        focus.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "Face"));
+        var disabled = new Trigger { Property = IsEnabledProperty, Value = false };
+        disabled.Setters.Add(new Setter(OpacityProperty, .38, "Face"));
+        template.Triggers.Add(hover);
+        template.Triggers.Add(focus);
+        template.Triggers.Add(disabled);
+        var button = new Button { Width = size, Height = size, Template = template, ToolTip = label, Cursor = Cursors.Hand };
+        AutomationProperties.SetName(button, label);
+        button.Click += action;
+        return button;
+    }
+
+    private ControlTemplate TimelineTemplate()
+    {
+        progress.Resources["TimelineAccent"] = accent;
+        progress.Resources["TimelineRail"] = border;
+        return (ControlTemplate)XamlReader.Parse("""
+            <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Slider">
+              <Grid>
+                <Border Height="4" VerticalAlignment="Center" CornerRadius="2" Background="{DynamicResource TimelineRail}"/>
+                <Track Name="PART_Track" Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                       Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                  <Track.DecreaseRepeatButton>
+                    <RepeatButton Focusable="False">
+                      <RepeatButton.Template>
+                        <ControlTemplate TargetType="RepeatButton">
+                          <Border Height="4" VerticalAlignment="Center" CornerRadius="2" Background="{DynamicResource TimelineAccent}"/>
+                        </ControlTemplate>
+                      </RepeatButton.Template>
+                    </RepeatButton>
+                  </Track.DecreaseRepeatButton>
+                  <Track.IncreaseRepeatButton>
+                    <RepeatButton Focusable="False">
+                      <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Border/></ControlTemplate></RepeatButton.Template>
+                    </RepeatButton>
+                  </Track.IncreaseRepeatButton>
+                  <Track.Thumb>
+                    <Thumb Width="12">
+                      <Thumb.Template>
+                        <ControlTemplate TargetType="Thumb">
+                          <Border Height="12" VerticalAlignment="Center" CornerRadius="6" Background="{DynamicResource TimelineAccent}"/>
+                        </ControlTemplate>
+                      </Thumb.Template>
+                    </Thumb>
+                  </Track.Thumb>
+                </Track>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+            """);
     }
 
     private Button ButtonFor(string label, RoutedEventHandler action, bool primary)

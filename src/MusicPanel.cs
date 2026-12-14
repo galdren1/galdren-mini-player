@@ -34,18 +34,21 @@ internal sealed partial class MusicPanel : Window
     };
     private readonly TextBlock track = new() { FontSize = 22, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock artist = new() { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock source = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock time = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock feedback = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Image cover = new() { Stretch = Stretch.UniformToFill };
     private readonly Slider progress = new() { Minimum = 0, Maximum = 1, SmallChange = 5, LargeChange = 15 };
     private readonly Border pointerSurface = new() { Background = Brushes.Transparent };
     private Button previous = null!, toggle = null!, next = null!;
+    private System.Windows.Shapes.Path playSymbol = null!;
     private Manager? manager;
     private Session? active;
     private MediaTimeline timeline;
     private bool closing, requesting, playing, commandRunning, compactLayout;
     private int revision;
+    private int refreshQueued;
+    private (string Title, string Artist, string Album, string Subtitle, int Number)? artworkKey;
+    private (double Fraction, int Revision)? pendingStripSeek;
     private CancellationTokenSource? metadata;
     private TaskbarMediaStrip? strip;
     private (Session Session, int Revision, MediaTimeline Timeline)? seek;
@@ -99,6 +102,7 @@ internal sealed partial class MusicPanel : Window
         timer.Tick += (_, _) => Tick();
         timer.Start();
         IsVisibleChanged += (_, _) => { SetTimerRate(); if (IsVisible) Tick(); };
+        StateChanged += (_, _) => SetTimerRate();
         Dispatcher.BeginInvoke(() => Tick());
     }
 
@@ -140,15 +144,30 @@ internal sealed partial class MusicPanel : Window
         RefreshPlayback();
     }
 
-    private void SetTimerRate() => timer.Interval = manager is null ? TimeSpan.FromSeconds(5) :
-        TimeSpan.FromMilliseconds(active is not null && (settings.Taskbar || (IsVisible && playing)) ? 500 : 3000);
-
-    private void QueueRefresh(bool select = false) => Dispatcher.BeginInvoke(() =>
+    private void SetTimerRate()
     {
-        if (closing) return;
-        if (select) Select();
-        RefreshPlayback();
-    });
+        if (manager is not null && active is null)
+        {
+            timer.Stop();
+            return;
+        }
+        bool displaying = (IsVisible && WindowState != WindowState.Minimized) || strip?.IsVisible == true;
+        var interval = TimeSpan.FromMilliseconds(manager is null ? 5_000 : playing && displaying ? 500 : 5_000);
+        if (timer.Interval != interval) timer.Interval = interval;
+        if (!timer.IsEnabled && !closing) timer.Start();
+    }
+
+    private void QueueRefresh(bool select = false)
+    {
+        if (Interlocked.Or(ref refreshQueued, select ? 2 : 1) != 0) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            int queued = Interlocked.Exchange(ref refreshQueued, 0);
+            if (closing) return;
+            if ((queued & 2) != 0) Select();
+            RefreshPlayback();
+        });
+    }
 
     private void Select()
     {
@@ -176,6 +195,7 @@ internal sealed partial class MusicPanel : Window
         metadata?.Cancel();
         active = session;
         seek = null;
+        pendingStripSeek = null;
         ++revision;
         ResetTrack();
         if (session is null) return;
@@ -189,7 +209,7 @@ internal sealed partial class MusicPanel : Window
     {
         track.Text = active is null ? T("Nothing playing", "Сейчас ничего не играет") : T("Track title unavailable", "Название трека недоступно");
         artist.Text = active is null ? T("Start music in a Windows media app.", "Включите музыку в приложении Windows.") : "";
-        source.Text = active is null ? "" : T("Windows media session", "Медиасессия Windows");
+        artworkKey = null;
         cover.Source = null;
         Status("");
     }
@@ -198,8 +218,6 @@ internal sealed partial class MusicPanel : Window
     {
         if (!closing && ReferenceEquals(sender, active))
         {
-            ++revision;
-            seek = null;
             ReadMedia(sender);
         }
     });
@@ -217,16 +235,27 @@ internal sealed partial class MusicPanel : Window
         {
             var media = await session.TryGetMediaPropertiesAsync().AsTask(request.Token);
             if (closing || !ReferenceEquals(metadata, request)) return;
+            var key = (media?.Title ?? "", media?.Artist ?? "", media?.AlbumTitle ?? "", media?.Subtitle ?? "", media?.TrackNumber ?? 0);
             track.Text = string.IsNullOrWhiteSpace(media?.Title) ? T("Track title unavailable", "Название трека недоступно") : media.Title;
             artist.Text = media?.Artist ?? "";
             track.ToolTip = track.Text;
             artist.ToolTip = artist.Text;
-            cover.Source = null;
+            bool newTrack = key != artworkKey;
+            if (newTrack)
+            {
+                artworkKey = key;
+                ++revision;
+                seek = null;
+                cover.Source = null;
+            }
+            RefreshPlayback();
+            if (media?.Thumbnail is null || (!newTrack && cover.Source is not null)) return;
             var artwork = await ReadCoverAsync(media?.Thumbnail, request.Token);
             if (closing || !ReferenceEquals(metadata, request)) return;
             cover.Source = artwork;
             if (artwork is not null && IsVisible && SystemParameters.ClientAreaAnimation)
                 cover.BeginAnimation(OpacityProperty, new DoubleAnimation(.25, 1, TimeSpan.FromMilliseconds(160)));
+            RefreshPlayback();
         }
         catch (Exception ex) when (IsSessionError(ex)) { }
         finally
@@ -248,16 +277,19 @@ internal sealed partial class MusicPanel : Window
             var length = await reader.LoadAsync((uint)data.Size).AsTask(cancellation);
             var bytes = new byte[checked((int)length)];
             reader.ReadBytes(bytes);
-            using var stream = new MemoryStream(bytes, writable: false);
-            var picture = new BitmapImage();
-            picture.BeginInit();
-            picture.StreamSource = stream;
-            picture.DecodePixelWidth = 192;
-            picture.DecodePixelHeight = 192;
-            picture.CacheOption = BitmapCacheOption.OnLoad;
-            picture.EndInit();
-            picture.Freeze();
-            return picture;
+            return await Task.Run(() =>
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var picture = new BitmapImage();
+                picture.BeginInit();
+                picture.StreamSource = stream;
+                picture.DecodePixelWidth = 192;
+                picture.DecodePixelHeight = 192;
+                picture.CacheOption = BitmapCacheOption.OnLoad;
+                picture.EndInit();
+                picture.Freeze();
+                return picture;
+            }, cancellation);
         }
         catch (Exception ex) when (ex is COMException or NotSupportedException or IOException or
             ArgumentException or InvalidOperationException or FormatException) { return null; }
@@ -274,19 +306,26 @@ internal sealed partial class MusicPanel : Window
             next.IsEnabled = controls?.IsNextEnabled == true;
             toggle.IsEnabled = controls?.IsPlayPauseToggleEnabled == true ||
                 (playing ? controls?.IsPauseEnabled == true : controls?.IsPlayEnabled == true);
-            toggle.Content = playing ? T("Pause", "Пауза") : T("Play", "Играть");
+            playSymbol.Data = playing ? MediaGlyphs.Pause : MediaGlyphs.Play;
+            string action = playing ? T("Pause", "Пауза") : T("Play", "Воспроизвести");
+            if (!Equals(toggle.ToolTip, action))
+            {
+                toggle.ToolTip = action;
+                System.Windows.Automation.AutomationProperties.SetName(toggle, action);
+            }
             var range = active?.GetTimelineProperties();
             timeline = range is null ? default : new(range.StartTime, range.EndTime,
                 range.MinSeekTime > range.StartTime ? range.MinSeekTime : range.StartTime,
                 range.MaxSeekTime < range.EndTime ? range.MaxSeekTime : range.EndTime);
             progress.IsEnabled = timeline.CanSeek && controls?.IsPlaybackPositionEnabled == true;
+            double position = range is null ? 0 : timeline.Position(range.Position, range.LastUpdatedTime, DateTimeOffset.UtcNow, playing);
             if (seek is null)
             {
                 progress.Maximum = Math.Max(1, timeline.Seconds);
-                progress.Value = range is null ? 0 : timeline.Position(range.Position, range.LastUpdatedTime, DateTimeOffset.UtcNow, playing);
+                progress.Value = position;
             }
             RenderTime();
-            UpdateStrip(range is null ? 0 : timeline.Position(range.Position, range.LastUpdatedTime, DateTimeOffset.UtcNow, playing));
+            UpdateStrip(position);
             SetTimerRate();
         }
         catch (Exception ex) when (IsSessionError(ex))
@@ -310,7 +349,11 @@ internal sealed partial class MusicPanel : Window
             strip?.Suspend();
             return;
         }
-        strip ??= new TaskbarMediaStrip(settings, Icon, Open, id => SendCommand(commands[id]), SeekFromStrip);
+        if (strip is null)
+        {
+            strip = new TaskbarMediaStrip(settings, Icon, Open, id => SendCommand(commands[id]), SeekFromStrip);
+            strip.IsVisibleChanged += (_, _) => SetTimerRate();
+        }
         string positionLabel = timeline.Seconds > 0 ? $"{FormatTime(position)} / {FormatTime(timeline.Seconds)}" : "–:––";
         strip.Present(track.Text, artist.Text, cover.Source, playing, toggle.IsEnabled, previous.IsEnabled, next.IsEnabled,
             progress.IsEnabled, position, timeline.Seconds, positionLabel, revision);
@@ -319,6 +362,11 @@ internal sealed partial class MusicPanel : Window
     private Task SeekFromStrip(double fraction, int trackRevision)
     {
         if (trackRevision != revision || !progress.IsEnabled) return Task.CompletedTask;
+        if (commandRunning)
+        {
+            pendingStripSeek = (fraction, trackRevision);
+            return Task.CompletedTask;
+        }
         long position = timeline.Seek(timeline.Seconds * fraction);
         return SendCommand(session => session.TryChangePlaybackPositionAsync(position).AsTask());
     }
@@ -382,6 +430,11 @@ internal sealed partial class MusicPanel : Window
         {
             commandRunning = false;
             if (!closing) RefreshPlayback();
+            if (pendingStripSeek is { } pending)
+            {
+                pendingStripSeek = null;
+                if (!closing) _ = SeekFromStrip(pending.Fraction, pending.Revision);
+            }
         }
     }
 

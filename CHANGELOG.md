@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0
+
+- Redesigned the playback window and taskbar controls around the cover, track information and timeline.
+- Made the taskbar timeline seek immediately on click and preview a new position while dragging.
+- Reduced taskbar layout checks, reused decoded cover art, and scaled back idle media refreshes.
+- Reduced the memory footprint of the bundled desktop runtime.
+
 ## 1.0.1
 
 - Fixed click and drag seeking in the main window so the requested position is sent to the active media session.

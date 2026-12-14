@@ -16,7 +16,7 @@ Download the Windows x64 MSI from [GitHub Releases](https://github.com/galdren1/
 
 Start playback in a compatible desktop app or browser tab. Open **Mini Player** from Start. You can move and resize the window or put it above other windows from Settings. Closing the window keeps Mini Player in the tray. Choose **Exit** in the tray menu to quit.
 
-The optional strip places artwork, playback controls and the timeline on the main Windows taskbar. It uses the accessible bounds of app buttons and taskbar controls to shrink and expand as space changes. Click the artwork to reopen the main window. The strip hides in fullscreen mode, on a hidden taskbar or when it cannot identify enough space. Install Bluetooth Battery alongside Mini Player to show battery levels nearby.
+The optional strip places artwork, playback controls and the timeline on the main Windows taskbar. It uses the accessible bounds of app buttons and taskbar controls to shrink and expand as space changes. Click the timeline to seek or drag to preview a position before releasing. Click the artwork to reopen the main window. The strip hides in fullscreen mode, on a hidden taskbar or when it cannot identify enough space. Install Bluetooth Battery alongside Mini Player to show battery levels nearby.
 
 On a computer with GALDREN WORKSTATION, close the older music panel before using this taskbar strip.
 

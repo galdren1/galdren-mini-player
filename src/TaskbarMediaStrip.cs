@@ -13,7 +13,7 @@ using System.Windows.Threading;
 internal sealed class TaskbarMediaStrip : Window
 {
     private readonly DesktopSettings settings;
-    private readonly Border shell = new() { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14) };
+    private readonly Border shell = new() { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), ClipToBounds = true };
     private readonly TextBlock title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock artist = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock elapsed = new() { FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -23,10 +23,14 @@ internal sealed class TaskbarMediaStrip : Window
         Text = "♪", FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
     };
     private readonly Grid coverWell = new() { Width = 36, Height = 36, Margin = new Thickness(0, 0, 11, 0) };
-    private readonly StackPanel playback = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid playback = new() { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Stretch };
     private readonly Border rail = new() { Height = 4, CornerRadius = new CornerRadius(2) };
     private readonly Border filled = new() { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-    private readonly Grid seekRegion = new() { Height = 11, Background = Brushes.Transparent };
+    private readonly Grid seekRegion = new() { Height = 15, Background = Brushes.Transparent };
+    private readonly Border thumb = new() { Width = 8, Height = 8, CornerRadius = new CornerRadius(4),
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly DispatcherTimer placementTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer layoutEventTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(110) };
     private readonly Path playGlyph = new() { Width = 17, Height = 17, Stretch = Stretch.Uniform };
     private readonly Path previousGlyph = new() { Width = 17, Height = 17, Stretch = Stretch.Uniform };
     private readonly Path nextGlyph = new() { Width = 17, Height = 17, Stretch = Stretch.Uniform };
@@ -34,7 +38,7 @@ internal sealed class TaskbarMediaStrip : Window
     private readonly Border playRound = new() { Width = 33, Height = 33, CornerRadius = new CornerRadius(16.5) };
     private readonly Func<double, int, Task> seek;
     private nint handle;
-    private nint locationHook, watchedTaskbar;
+    private nint locationHook, foregroundHook, watchedTaskbar;
     private readonly WinEvent callback;
     private TaskbarLayout? measuredLayout;
     private System.Drawing.Rectangle[]? occupied;
@@ -44,9 +48,8 @@ internal sealed class TaskbarMediaStrip : Window
     private bool? paintedDark, paintedContrast;
     private bool playing, seekable, dragging;
     private double fraction;
+    private double pressX;
     private int revision, dragRevision;
-    private static readonly Geometry Play = Geometry.Parse("M2,1 L13,7 L2,13 Z");
-    private static readonly Geometry Pause = Geometry.Parse("M2,1 H6 V13 H2 Z M9,1 H13 V13 H9 Z");
 
     internal TaskbarMediaStrip(DesktopSettings settings, ImageSource? icon, Action open, Func<int, Task> command,
         Func<double, int, Task> seek)
@@ -54,10 +57,12 @@ internal sealed class TaskbarMediaStrip : Window
         this.settings = settings;
         this.seek = seek;
         callback = OnTaskbarMoved;
+        placementTimer.Tick += (_, _) => RefreshPlacement();
+        layoutEventTimer.Tick += (_, _) => { layoutEventTimer.Stop(); RefreshPlacement(); };
         Closed += (_, _) =>
         {
             closed = true;
-            if (locationHook != 0) UnhookWinEvent(locationHook);
+            StopPlacement();
         };
         Icon = icon;
         Title = "GALDREN STUDIO Mini Player taskbar";
@@ -78,9 +83,9 @@ internal sealed class TaskbarMediaStrip : Window
         var metadata = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         metadata.Children.Add(title);
         metadata.Children.Add(artist);
-        previousGlyph.Data = Geometry.Parse("M1,1 H3 V13 H1 Z M13,1 L4,7 L13,13 Z");
-        nextGlyph.Data = Geometry.Parse("M1,1 L10,7 L1,13 Z M11,1 H13 V13 H11 Z");
-        playGlyph.Data = Play;
+        previousGlyph.Data = MediaGlyphs.Previous;
+        nextGlyph.Data = MediaGlyphs.Next;
+        playGlyph.Data = MediaGlyphs.Play;
         playRound.Child = playGlyph;
         previous = Control(previousGlyph, settings.Text("Previous track", "Предыдущий трек"), () => command(2));
         play = Control(playRound, settings.Text("Play or pause", "Воспроизведение или пауза"), () => command(1));
@@ -93,15 +98,18 @@ internal sealed class TaskbarMediaStrip : Window
         rail.VerticalAlignment = filled.VerticalAlignment = VerticalAlignment.Center;
         seekRegion.Children.Add(rail);
         seekRegion.Children.Add(filled);
-        seekRegion.MouseLeftButtonDown += StartSeek;
-        seekRegion.MouseMove += MoveSeek;
-        seekRegion.MouseLeftButtonUp += EndSeek;
-        seekRegion.LostMouseCapture += (_, _) => dragging = false;
+        seekRegion.Children.Add(thumb);
         seekRegion.SizeChanged += (_, _) => Fill(fraction);
-        AutomationProperties.SetName(seekRegion, settings.Text("Playback position", "Позиция воспроизведения"));
-        playback.Margin = new Thickness(11, 0, 0, 0);
-        playback.Children.Add(elapsed);
-        playback.Children.Add(seekRegion);
+        AutomationProperties.SetName(playback, settings.Text("Playback position", "Позиция воспроизведения"));
+        playback.Margin = new Thickness(8, 0, 0, 0);
+        var playbackText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        playbackText.Children.Add(elapsed);
+        playbackText.Children.Add(seekRegion);
+        playback.Children.Add(playbackText);
+        playback.PreviewMouseDown += StartSeek;
+        playback.PreviewMouseMove += MoveSeek;
+        playback.PreviewMouseUp += EndSeek;
+        playback.LostMouseCapture += (_, _) => dragging = false;
 
         var row = new Grid { Margin = new Thickness(10, 0, 10, 0) };
         var columns = new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto };
@@ -141,6 +149,7 @@ internal sealed class TaskbarMediaStrip : Window
     internal void Present(string name, string performer, ImageSource? image, bool isPlaying, bool canPlay,
         bool canPrevious, bool canNext, bool canSeek, double position, double duration, string positionLabel, int trackRevision)
     {
+        bool startPlacement = !eligible;
         eligible = true;
         title.Text = name;
         title.ToolTip = name;
@@ -154,21 +163,41 @@ internal sealed class TaskbarMediaStrip : Window
         if (playing != isPlaying)
         {
             playing = isPlaying;
-            playGlyph.Data = playing ? Pause : Play;
+            playGlyph.Data = playing ? MediaGlyphs.Pause : MediaGlyphs.Play;
             play.ToolTip = playing ? settings.Text("Pause", "Пауза") : settings.Text("Play", "Играть");
             AutomationProperties.SetName(play, (string)play.ToolTip);
         }
         seekable = canSeek;
-        seekRegion.Cursor = seekable ? Cursors.Hand : Cursors.Arrow;
+        playback.Cursor = seekable ? Cursors.Hand : Cursors.Arrow;
+        thumb.Visibility = seekable ? Visibility.Visible : Visibility.Collapsed;
+        seekRegion.Opacity = seekable ? 1 : .55;
         revision = trackRevision;
         if (!dragging) Fill(duration > 0 ? position / duration : 0);
-        RefreshPlacement();
+        if (startPlacement)
+        {
+            const uint ForegroundChanged = 3;
+            foregroundHook = SetWinEventHook(ForegroundChanged, ForegroundChanged, 0, callback, 0, 0, 0x0002);
+            placementTimer.Start();
+            RefreshPlacement();
+        }
     }
 
     internal void Suspend()
     {
         eligible = false;
+        StopPlacement();
         if (IsVisible) Hide();
+    }
+
+    private void StopPlacement()
+    {
+        placementTimer.Stop();
+        layoutEventTimer.Stop();
+        if (locationHook != 0) UnhookWinEvent(locationHook);
+        if (foregroundHook != 0) UnhookWinEvent(foregroundHook);
+        locationHook = foregroundHook = watchedTaskbar = 0;
+        observedAt = 0;
+        occupied = null;
     }
 
     private void RefreshPlacement()
@@ -182,8 +211,8 @@ internal sealed class TaskbarMediaStrip : Window
         }
         WatchTaskbar(layout.Value.Handle);
         long age = Environment.TickCount64 - observedAt;
-        if (!measuring && (measuredLayout != layout || age >= 400)) Measure(layout.Value);
-        var bounds = measuredLayout == layout && age < 1_500 && occupied is not null
+        if (!measuring && (measuredLayout != layout || age >= 1_300)) Measure(layout.Value);
+        var bounds = measuredLayout == layout && age < 4_000 && occupied is not null
             ? layout.Value.Player(occupied, TaskbarLayout.BatteryStart(int.MaxValue))
             : System.Drawing.Rectangle.Empty;
         if (bounds.IsEmpty)
@@ -226,10 +255,12 @@ internal sealed class TaskbarMediaStrip : Window
     private async void Measure(TaskbarLayout layout)
     {
         measuring = true;
-        occupied = await Task.Run(() => TaskbarControls.Measure(layout));
+        var measured = await Task.Run(() => TaskbarControls.Measure(layout));
+        measuring = false;
+        if (closed || !eligible) return;
+        occupied = measured;
         measuredLayout = layout;
         observedAt = Environment.TickCount64;
-        measuring = false;
         if (TaskbarLayout.Read() == layout) RefreshPlacement();
     }
 
@@ -239,15 +270,23 @@ internal sealed class TaskbarMediaStrip : Window
         if (locationHook != 0) UnhookWinEvent(locationHook);
         watchedTaskbar = taskbar;
         uint thread = GetWindowThreadProcessId(taskbar, out uint process);
-        const uint ObjectLocationChange = 0x800B;
+        const uint ObjectShow = 0x8002, ObjectLocationChange = 0x800B;
         if (thread != 0)
-            locationHook = SetWinEventHook(ObjectLocationChange, ObjectLocationChange, 0, callback, process, thread, 0);
+            locationHook = SetWinEventHook(ObjectShow, ObjectLocationChange, 0, callback, process, 0, 0x0002);
     }
 
     private void OnTaskbarMoved(nint hook, uint type, nint window, int objectId, int childId, uint thread, uint time)
     {
-        if (window != watchedTaskbar || objectId != 0 || childId != 0 || closed || !eligible) return;
-        Dispatcher.BeginInvoke(DispatcherPriority.Send, RefreshPlacement);
+        if (closed || !eligible) return;
+        if (type != 3 && window != watchedTaskbar && !IsChild(watchedTaskbar, window)) return;
+        if (type == 3 || type == 0x800B && window == watchedTaskbar && objectId == 0 && childId == 0)
+        {
+            RefreshPlacement();
+        }
+        if (type is not (3 or 0x8002 or 0x8003 or 0x8004 or 0x800B)) return;
+        // Keep the last measured gap until the new shell snapshot arrives.
+        observedAt = Math.Min(observedAt, Environment.TickCount64 - 1_300);
+        if (!layoutEventTimer.IsEnabled) layoutEventTimer.Start();
     }
 
     private void Theme()
@@ -266,7 +305,7 @@ internal sealed class TaskbarMediaStrip : Window
             new LinearGradientBrush(Color.FromRgb(32, 32, 38), Color.FromRgb(17, 17, 22), 90) :
             new LinearGradientBrush(Color.FromRgb(253, 252, 255), Color.FromRgb(235, 230, 245), 90);
         shell.BorderBrush = line;
-        title.Foreground = coverFallback.Foreground = playGlyph.Fill = previousGlyph.Fill = nextGlyph.Fill = filled.Background = ink;
+        title.Foreground = coverFallback.Foreground = playGlyph.Fill = previousGlyph.Fill = nextGlyph.Fill = filled.Background = thumb.Background = ink;
         artist.Foreground = elapsed.Foreground = subtext;
         playRound.Background = coverWell.Background = highContrast ? SystemColors.WindowBrush : line;
         rail.Background = line;
@@ -275,16 +314,21 @@ internal sealed class TaskbarMediaStrip : Window
     private void Fill(double value)
     {
         fraction = Math.Clamp(value, 0, 1);
-        filled.Width = seekRegion.ActualWidth * fraction;
+        double width = seekRegion.ActualWidth * fraction;
+        if (Math.Abs(filled.Width - width) < .35) return;
+        filled.Width = width;
+        thumb.Margin = new Thickness(Math.Clamp(width - 4, 0, Math.Max(0, seekRegion.ActualWidth - 8)), 0, 0, 0);
     }
 
-    private void StartSeek(object sender, MouseButtonEventArgs args)
+    private async void StartSeek(object sender, MouseButtonEventArgs args)
     {
-        if (!seekable || !seekRegion.CaptureMouse()) return;
-        dragging = true;
-        dragRevision = revision;
-        MoveSeek(sender, args);
+        if (args.ChangedButton != MouseButton.Left || !seekable || seekRegion.ActualWidth < 1) return;
         args.Handled = true;
+        dragRevision = revision;
+        pressX = args.GetPosition(seekRegion).X;
+        dragging = playback.CaptureMouse();
+        Fill(pressX / seekRegion.ActualWidth);
+        await seek(fraction, dragRevision);
     }
 
     private void MoveSeek(object sender, MouseEventArgs args)
@@ -294,17 +338,20 @@ internal sealed class TaskbarMediaStrip : Window
 
     private async void EndSeek(object sender, MouseButtonEventArgs args)
     {
-        if (!dragging) return;
-        MoveSeek(sender, args);
+        if (args.ChangedButton != MouseButton.Left || !dragging) return;
+        double x = args.GetPosition(seekRegion).X;
+        Fill(x / Math.Max(1, seekRegion.ActualWidth));
         dragging = false;
-        seekRegion.ReleaseMouseCapture();
+        playback.ReleaseMouseCapture();
         args.Handled = true;
-        if (seekable && dragRevision == revision) await seek(fraction, dragRevision);
+        if (seekable && dragRevision == revision && Math.Abs(x - pressX) >= 3)
+            await seek(fraction, dragRevision);
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint window, int index);
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] private static extern nint SetWindowLongPtr(nint window, int index, nint value);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
     private delegate void WinEvent(nint hook, uint type, nint hwnd, int objectId, int childId, uint thread, uint time);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
     [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint first, uint last, nint module, WinEvent callback,

@@ -36,3 +36,21 @@ Equal((taskbar with { Bar = bar with { Height = 4 } }).Player(few, int.MaxValue)
 System.Drawing.Rectangle[] centered = [new(700, 1032, 640, 48), new(0, 1032, 80, 48)];
 var alternate = taskbar.Player(centered, indicator.Left);
 Equal(!alternate.IsEmpty && alternate.Right < centered[0].Left, true, "use space beside centered taskbar buttons");
+
+Exception? stripInitializationError = null;
+var uiThread = new Thread(() =>
+{
+    try
+    {
+        var strip = new TaskbarMediaStrip(new DesktopSettings(), null, () => { },
+            _ => Task.CompletedTask, (_, _) => Task.CompletedTask);
+        strip.Close();
+    }
+    catch (Exception ex) { stripInitializationError = ex; }
+});
+uiThread.SetApartmentState(ApartmentState.STA);
+uiThread.Start();
+uiThread.Join();
+if (stripInitializationError is not null)
+    throw new InvalidOperationException("Could not initialize the taskbar strip", stripInitializationError);
+Console.WriteLine("PASS initialize and close the WPF taskbar strip");
