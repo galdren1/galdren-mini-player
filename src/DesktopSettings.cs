@@ -15,6 +15,7 @@ internal sealed class DesktopSettings
 {
     public string Language { get; set; } = "system";
     public string Theme { get; set; } = "system";
+    public bool Taskbar { get; set; } = true;
     public bool Compact { get; set; }
     public bool AlwaysOnTop { get; set; }
     public bool Hotkeys { get; set; }

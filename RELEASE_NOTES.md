@@ -1,6 +1,6 @@
 ## Mini Player 1.0.0
 
-The first standalone release follows the active Windows media session and adds a compact mode, always-on-top, shortcuts and a tray icon. Under **Assets**, download the Windows x64 MSI and its SHA-256 file. Open the MSI to install for your Windows account. The installer includes the runtime and is unsigned.
+The first standalone release follows the active Windows media session and adds a taskbar strip with artwork, controls and progress. It also offers a compact mode, always-on-top, shortcuts and a tray icon. Under **Assets**, download the Windows x64 MSI and its SHA-256 file. Open the MSI to install for your Windows account. The installer includes the runtime and is unsigned.
 
 Requires Windows 11 x64. Metadata, cover art and playback commands depend on what the player or browser exposes to Windows. Windows 10 and ARM64 were outside the test matrix.
 

@@ -8,11 +8,17 @@ Control the active Windows media session from a compact window. See the track, a
 
 ![Mini Player window](assets/screenshot.png)
 
+![Mini Player controls and Bluetooth Battery on the Windows taskbar](assets/taskbar.png)
+
 ## Install
 
 Download the Windows x64 MSI from [GitHub Releases](https://github.com/galdren1/galdren-mini-player/releases/latest) and open it. Setup can use a folder you choose, adds a Start menu shortcut and offers **Start with Windows**. It installs for your account and includes the runtime. Compare the MSI with the release's SHA-256 file. This installer is unsigned.
 
 Start playback in a compatible desktop app or browser tab. Open **Mini Player** from Start. You can move and resize the window or put it above other windows from Settings. Closing the window keeps Mini Player in the tray. Choose **Exit** in the tray menu to quit.
+
+The optional strip places artwork, playback controls and the timeline on the main Windows taskbar. It uses the accessible bounds of app buttons and taskbar controls to shrink and expand as space changes. Click the artwork to reopen the main window. The strip hides in fullscreen mode, on a hidden taskbar or when it cannot identify enough space. Install Bluetooth Battery alongside Mini Player to show battery levels nearby.
+
+On a computer with GALDREN WORKSTATION, close the older music panel before using this taskbar strip.
 
 - Play and pause, skip and seek are available when the current session supports them.
 - Compact mode, light/dark/system themes, English/Russian and startup are available in Settings.

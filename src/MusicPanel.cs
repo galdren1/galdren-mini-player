@@ -46,6 +46,7 @@ internal sealed partial class MusicPanel : Window
     private bool closing, requesting, playing, commandRunning, compactLayout;
     private int revision;
     private CancellationTokenSource? metadata;
+    private TaskbarMediaStrip? strip;
     private (Session Session, int Revision, MediaTimeline Timeline)? seek;
 
     internal MusicPanel()
@@ -138,7 +139,7 @@ internal sealed partial class MusicPanel : Window
     }
 
     private void SetTimerRate() => timer.Interval = manager is null ? TimeSpan.FromSeconds(5) :
-        TimeSpan.FromMilliseconds(IsVisible && active is not null && playing ? 500 : 3000);
+        TimeSpan.FromMilliseconds(active is not null && (settings.Taskbar || (IsVisible && playing)) ? 500 : 3000);
 
     private void QueueRefresh(bool select = false) => Dispatcher.BeginInvoke(() =>
     {
@@ -283,12 +284,41 @@ internal sealed partial class MusicPanel : Window
                 progress.Value = range is null ? 0 : timeline.Position(range.Position, range.LastUpdatedTime, DateTimeOffset.UtcNow, playing);
             }
             RenderTime();
+            UpdateStrip(range is null ? 0 : timeline.Position(range.Position, range.LastUpdatedTime, DateTimeOffset.UtcNow, playing));
             SetTimerRate();
         }
         catch (Exception ex) when (IsSessionError(ex))
         {
             previous.IsEnabled = next.IsEnabled = toggle.IsEnabled = progress.IsEnabled = false;
+            strip?.Suspend();
         }
+    }
+
+    private void UpdateStrip(double position)
+    {
+        if (!settings.Taskbar)
+        {
+            strip?.Close();
+            strip = null;
+            return;
+        }
+        if (active is null || cover.Source is null && string.IsNullOrWhiteSpace(artist.Text) &&
+            track.Text == T("Track title unavailable", "Название трека недоступно"))
+        {
+            strip?.Suspend();
+            return;
+        }
+        strip ??= new TaskbarMediaStrip(settings, Icon, Open, id => SendCommand(commands[id]), SeekFromStrip);
+        string positionLabel = timeline.Seconds > 0 ? $"{FormatTime(position)} / {FormatTime(timeline.Seconds)}" : "–:––";
+        strip.Present(track.Text, artist.Text, cover.Source, playing, toggle.IsEnabled, previous.IsEnabled, next.IsEnabled,
+            progress.IsEnabled, position, timeline.Seconds, positionLabel, revision);
+    }
+
+    private Task SeekFromStrip(double fraction, int trackRevision)
+    {
+        if (trackRevision != revision || !progress.IsEnabled) return Task.CompletedTask;
+        long position = timeline.Seek(timeline.Seconds * fraction);
+        return SendCommand(session => session.TryChangePlaybackPositionAsync(position).AsTask());
     }
 
     private void RenderTime() => time.Text = timeline.Seconds > 0

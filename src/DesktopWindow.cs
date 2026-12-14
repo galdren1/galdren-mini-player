@@ -64,6 +64,7 @@ internal sealed partial class MusicPanel
             saveTimer.Stop();
             lifetime.Cancel();
             SetSession(null);
+            strip?.Close();
             SystemParameters.StaticPropertyChanged -= OnSystemAppearance;
             UnregisterHotkeys();
             tray.Dispose();
@@ -261,6 +262,14 @@ internal sealed partial class MusicPanel
         var top = Check(T("Always on top", "Поверх других окон"), settings.AlwaysOnTop);
         var global = Check(T("Global shortcuts (Ctrl+Alt+F9 / F10 / F11)", "Горячие клавиши (Ctrl+Alt+F9 / F10 / F11)"), settings.Hotkeys);
         var startup = Check(T("Start with Windows", "Запускать вместе с Windows"), DesktopSettings.StartsWithWindows(Product));
+        var taskbar = Check(T("Show controls on the taskbar", "Управление на панели задач"), settings.Taskbar);
+        if (TaskbarLayout.LegacyPlayerVisible())
+            stack.Children.Add(new TextBlock
+            {
+                Text = T("Close the GALDREN WORKSTATION music panel to use this taskbar strip.",
+                    "Закройте музыкальную панель GALDREN WORKSTATION, чтобы появилась новая полоска."),
+                Foreground = subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5)
+            });
         var links = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
         links.Children.Add(ButtonFor(T("Check for updates", "Проверить версию"), async (_, _) => await CheckUpdates(dialog), false));
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -274,6 +283,7 @@ internal sealed partial class MusicPanel
                 settings.Compact = compact.IsChecked == true;
                 settings.AlwaysOnTop = top.IsChecked == true;
                 settings.Hotkeys = global.IsChecked == true;
+                settings.Taskbar = taskbar.IsChecked == true;
                 settings.Save(Product);
                 dialog.DialogResult = true;
             }
