@@ -38,7 +38,8 @@ internal sealed partial class MusicPanel : Window
     private readonly TextBlock time = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock feedback = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Image cover = new() { Stretch = Stretch.UniformToFill };
-    private readonly Slider progress = new() { Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true, SmallChange = 5, LargeChange = 15 };
+    private readonly Slider progress = new() { Minimum = 0, Maximum = 1, SmallChange = 5, LargeChange = 15 };
+    private readonly Border pointerSurface = new() { Background = Brushes.Transparent };
     private Button previous = null!, toggle = null!, next = null!;
     private Manager? manager;
     private Session? active;
@@ -62,28 +63,29 @@ internal sealed partial class MusicPanel : Window
         RestorePosition();
         InitializeDesktop();
         Build();
-        progress.PreviewMouseLeftButtonDown += (_, args) =>
+        pointerSurface.MouseLeftButtonDown += (_, args) =>
         {
-            if (!progress.IsEnabled || active is null || ProgressTrack() is not { } rail || !progress.CaptureMouse()) return;
+            if (!progress.IsEnabled || active is null || ProgressTrack() is not { } rail || !pointerSurface.CaptureMouse()) return;
             args.Handled = true;
+            progress.Focus();
             BeginSeek();
             ReadPointer(rail, args);
         };
-        progress.PreviewMouseMove += (_, args) =>
+        pointerSurface.MouseMove += (_, args) =>
         {
-            if (progress.IsMouseCaptured && seek is not null && ProgressTrack() is { } rail)
+            if (pointerSurface.IsMouseCaptured && seek is not null && ProgressTrack() is { } rail)
                 ReadPointer(rail, args);
         };
-        progress.PreviewMouseLeftButtonUp += async (_, args) =>
+        pointerSurface.MouseLeftButtonUp += async (_, args) =>
         {
-            if (!progress.IsMouseCaptured) return;
+            if (!pointerSurface.IsMouseCaptured) return;
             args.Handled = true;
             if (ProgressTrack() is { } rail) ReadPointer(rail, args);
             var command = EndSeek();
-            progress.ReleaseMouseCapture();
+            pointerSurface.ReleaseMouseCapture();
             await command;
         };
-        progress.LostMouseCapture += (_, _) => seek = null;
+        pointerSurface.LostMouseCapture += (_, _) => seek = null;
         progress.PreviewKeyDown += (_, args) =>
         {
             if (args.Key is Key.Left or Key.Right or Key.Home or Key.End) BeginSeek();
@@ -348,7 +350,8 @@ internal sealed partial class MusicPanel : Window
     {
         if (seek is not { } target) return;
         seek = null;
-        if (target.Revision != revision || !ReferenceEquals(target.Session, active) || timeline != target.Timeline) return;
+        if (target.Revision != revision || !ReferenceEquals(target.Session, active) ||
+            timeline.Start != target.Timeline.Start || timeline.End != target.Timeline.End || !timeline.CanSeek) return;
         long position = timeline.Seek(progress.Value);
         await SendCommand(session => session.TryChangePlaybackPositionAsync(position).AsTask());
     }

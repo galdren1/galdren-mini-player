@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- Fixed click and drag seeking in the main window so the requested position is sent to the active media session.
+- Kept a seek valid when the source changes its seekable range during the gesture.
+
 ## 1.0.0
 
 - Turned the workstation media panel into a movable, resizable Windows 11 controller that follows the current system media session.

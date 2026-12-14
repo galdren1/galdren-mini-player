@@ -149,7 +149,7 @@ internal sealed partial class MusicPanel
         ApplyTheme();
         Background = canvas;
         compactLayout = settings.Compact;
-        foreach (var element in new FrameworkElement[] { track, artist, cover, source, time, progress, feedback }) Detach(element);
+        foreach (var element in new FrameworkElement[] { track, artist, cover, source, time, progress, pointerSurface, feedback }) Detach(element);
         var layout = new StackPanel { Margin = new Thickness(compactLayout ? 13 : 20) };
         var header = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, compactLayout ? 8 : 13) };
         var options = ButtonFor(T("Settings", "Настройки"), (_, _) => ShowPreferences(), false);
@@ -191,7 +191,10 @@ internal sealed partial class MusicPanel
         DockPanel.SetDock(time, Dock.Right);
         timelineRow.Children.Add(time);
         AutomationProperties.SetName(progress, T("Playback position", "Позиция воспроизведения"));
-        timelineRow.Children.Add(progress);
+        var seekArea = new Grid();
+        seekArea.Children.Add(progress);
+        seekArea.Children.Add(pointerSurface);
+        timelineRow.Children.Add(seekArea);
         card.Children.Add(timelineRow);
         var row = new UniformGrid { Rows = 1, Margin = new Thickness(0, compactLayout ? 4 : 7, 0, 0) };
         previous = ButtonFor(T("Previous", "Назад"), async (_, _) => await SendCommand(commands[2]), false);
